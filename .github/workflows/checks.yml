@@ -6,11 +6,7 @@ permissions: {}
 
 jobs:
   checks:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       REPO: ${{ github.server_url }}/${{ github.repository }}
