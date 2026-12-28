@@ -1,0 +1,36 @@
+# Runs on every push and pull request: tests, lint and the leak scan.
+# It uses no third-party actions and gets no token, so there is nothing to steal.
+name: checks
+on: [push, pull_request]
+permissions: {}
+
+jobs:
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      REPO: ${{ github.server_url }}/${{ github.repository }}
+      REF: ${{ github.ref }}
+    steps:
+      - name: Get the code with its full history
+        run: |
+          git init -q .
+          git fetch -q "$REPO" "$REF"
+          git checkout -q FETCH_HEAD
+      - name: Install the test tools
+        run: |
+          for py in python3.13 python3.12 python3.11 python3; do
+            if "$py" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then break; fi
+          done
+          "$py" -m venv .venv
+          .venv/bin/pip install -q pytest ruff
+      - name: Tests
+        run: .venv/bin/python -m pytest -q
+      - name: Lint
+        run: .venv/bin/ruff check .
+      - name: Leak scan of files and history
+        run: .venv/bin/python scripts/leakscan.py

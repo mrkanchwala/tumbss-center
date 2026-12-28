@@ -1,0 +1,363 @@
+# Every limit, rule, check and job lives here. Don't edit this file: put your own values in
+# config.local.toml, which git ignores. It needs only the lines you change.
+# A check or job that still holds a placeholder is skipped and reported as "not configured".
+
+[paths]
+state_dir = ".tumbss"
+
+[safety]
+trusted_owners = ["<YOUR_GITHUB_USER>"]
+secret_files = '(^|[/\s"=])(\.env(\.(?!example)\w+)?|id_rsa|id_ed25519|[\w.-]+\.pem)(?=$|[\s";|&)])'
+# [pattern, reason shown to the agent]
+blocked_commands = [
+  ['\brm\s+(-\w+\s+)*-\w*[rR]\w*\s+(-\w+\s+)*(/|~|\$HOME)/?(\s|$)', "deletes the home or root folder"],
+  ['\bgit\s+push\b[^;&|]*(\s--force(-with-lease)?\b|\s-f\b)', "overwrites shared git history"],
+  ['\bgit\s+reset\s+--hard\b', "throws away uncommitted work"],
+  ['\bgit\s+clean\s+-\w*f', "deletes untracked files"],
+  ['\b(curl|wget)\b[^;&]*\|\s*(sudo\s+)?(ba|z)?sh\b', "runs a script straight from the internet"],
+  ['(?i)\bdrop\s+(database|table)\b', "deletes a database or table"],
+]
+
+[tokens]
+big_read_bytes = 40000
+long_session_bytes = 3000000
+
+[memory]
+file = "MEMORY.md"
+max_bytes = 24000
+
+[notes]
+folder = "notes"
+min_shared_words = 2
+max_shown = 3
+
+[claims]
+pattern = '(?i)\b(tests? (all )?pass(ed)?|deployed|pushed|is live|verified)\b'
+
+[guards]
+safe_to_delete = ["build", "dist", "node_modules", "__pycache__"]
+heavy_commands = ['\bcargo\s+(fuzz|mutants)\b', '\bdocker\s+build\b']
+sync_must_exclude = ["*.db", ".venv"]
+blocked_in_commits = '(?i)\b(wip|do not merge)\b'
+retired_names = ["<YOUR_OLD_NAME>"]
+max_unsaved_files = 20
+lint_commands = { ".py" = ["ruff", "check", "--quiet"] }
+
+[redact]
+marker = "[REDACTED]"
+key_names = '(?i)(password|passwd|secret|token|api_?key|private_?key|authorization)'
+patterns = [
+  '\bAKIA[0-9A-Z]{16}\b',
+  '\bgh[pousr]_[A-Za-z0-9]{30,}\b',
+  '\bsk-[A-Za-z0-9_-]{20,}',
+  '\bxox[abprs]-[A-Za-z0-9-]{10,}',
+  '\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{5,}',
+  '\b0x[0-9a-fA-F]{64}\b',
+  '(?i)bearer\s+[\w.~+/-]{12,}=*',
+  '(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)',
+]
+
+[schedule]
+remind_hours = 24   # an open problem is repeated at most this often
+retry_hours = 1     # a job that crashed is tried again after this long
+max_quiet_hours = 48
+
+# ---- checks: run while the agent works ------------------------------------------------
+# gate = true means a safety gate: the kill file does not switch it off.
+
+[[check]]
+id = "dangerous_command"
+event = "PreToolUse"
+tools = ["Bash"]
+target = "tumbss.checks.safety:dangerous_command"
+gate = true
+
+[[check]]
+id = "secret_files"
+event = "PreToolUse"
+tools = ["Bash", "Read", "Edit", "Write"]
+target = "tumbss.checks.safety:secret_files"
+gate = true
+
+[[check]]
+id = "untrusted_repo"
+event = "PreToolUse"
+tools = ["Bash"]
+target = "tumbss.checks.safety:untrusted_repo"
+gate = true
+
+[[check]]
+id = "big_read"
+event = "PreToolUse"
+tools = ["Read"]
+target = "tumbss.checks.efficiency:big_read"
+
+[[check]]
+id = "memory_size"
+event = "PostToolUse"
+tools = ["Edit", "Write"]
+target = "tumbss.checks.efficiency:memory_size"
+
+[[check]]
+id = "open_problems"
+event = "SessionStart"
+tools = ["*"]
+target = "tumbss.checks.efficiency:open_problems"
+
+[[check]]
+id = "freeze"
+event = "PreToolUse"
+tools = ["Edit", "Write"]
+target = "tumbss.checks.guards:freeze"
+gate = true
+
+[[check]]
+id = "careful_mode"
+event = "PreToolUse"
+tools = ["Bash"]
+target = "tumbss.checks.guards:careful_mode"
+gate = true
+
+[[check]]
+id = "heavy_command"
+event = "PreToolUse"
+tools = ["Bash"]
+target = "tumbss.checks.guards:heavy_command"
+
+[[check]]
+id = "safe_sync"
+event = "PreToolUse"
+tools = ["Bash"]
+target = "tumbss.checks.guards:safe_sync"
+gate = true
+
+[[check]]
+id = "commit_message"
+event = "PreToolUse"
+tools = ["Bash"]
+target = "tumbss.checks.guards:commit_message"
+gate = true
+
+[[check]]
+id = "commit_secrets"
+event = "PreToolUse"
+tools = ["Bash"]
+target = "tumbss.checks.guards:commit_secrets"
+gate = true
+
+[[check]]
+id = "retired_names"
+event = "PreToolUse"
+tools = ["Edit", "Write"]
+target = "tumbss.checks.guards:retired_names"
+
+[[check]]
+id = "leading_cd"
+event = "PreToolUse"
+tools = ["Bash"]
+target = "tumbss.checks.guards:leading_cd"
+
+[[check]]
+id = "lint"
+event = "PostToolUse"
+tools = ["Edit", "Write"]
+target = "tumbss.checks.guards:lint"
+
+[[check]]
+id = "related_notes"
+event = "UserPromptSubmit"
+tools = ["*"]
+target = "tumbss.checks.sessions:related_notes"
+
+[[check]]
+id = "session_length"
+event = "UserPromptSubmit"
+tools = ["*"]
+target = "tumbss.checks.sessions:session_length"
+
+[[check]]
+id = "held_notes"
+event = "UserPromptSubmit"
+tools = ["*"]
+target = "tumbss.checks.sessions:held_notes"
+
+[[check]]
+id = "unpushed_work"
+event = "SessionStart"
+tools = ["*"]
+target = "tumbss.checks.sessions:unpushed_work"
+
+[[check]]
+id = "build_check"
+event = "SessionStart"
+tools = ["*"]
+target = "tumbss.checks.sessions:build_check"
+gate = true
+
+[[check]]
+id = "scheduler_alive"
+event = "SessionStart"
+tools = ["*"]
+target = "tumbss.checks.sessions:scheduler_alive"
+
+[[check]]
+id = "status_claims"
+event = "Stop"
+tools = ["*"]
+target = "tumbss.checks.sessions:status_claims"
+
+# ---- jobs: run on a clock by `python3 -m tumbss tick` -------------------------
+# consent = "auto" runs when due. consent = "ask" never runs by itself: it asks you first.
+
+[[job]]
+id = "backup_fresh"
+every_hours = 24
+consent = "auto"
+target = "tumbss.jobs:backup_fresh"
+folder = "<YOUR_BACKUP_FOLDER>"
+max_age_hours = 48
+
+[[job]]
+id = "disk_space"
+every_hours = 24
+consent = "auto"
+target = "tumbss.jobs:disk_space"
+folder = "."
+min_free_percent = 10
+
+[[job]]
+id = "site_up"
+every_hours = 24
+consent = "auto"
+target = "tumbss.jobs:site_up"
+url = "<YOUR_SITE_URL>"
+timeout_s = 15
+
+[[job]]
+id = "memory_file"
+every_hours = 24
+consent = "auto"
+target = "tumbss.jobs:memory_file"
+
+[[job]]
+id = "token_meter"
+every_hours = 168
+consent = "auto"
+target = "tumbss.jobs:token_meter"
+logs = "~/.claude/projects"
+days = 7
+worse_percent = 15
+
+[[job]]
+id = "paid_refresh"
+every_hours = 168
+consent = "ask"
+target = "tumbss.jobs:run_command"
+command = ["<YOUR_PAID_COMMAND>"]
+ask = "The weekly paid refresh is due. Run it?"
+
+[[job]]
+id = "secrets_sweep"
+every_hours = 168
+consent = "auto"
+target = "tumbss.upkeep:secrets_sweep"
+skip = ["node_modules", ".venv", "__pycache__", ".pytest_cache"]
+max_file_bytes = 1000000
+
+[[job]]
+id = "key_age"
+every_hours = 24
+consent = "auto"
+target = "tumbss.upkeep:key_age"
+file = "<YOUR_KEY_DATES_FILE>"
+max_age_days = 180
+
+[[job]]
+id = "dns_records"
+every_hours = 24
+consent = "auto"
+target = "tumbss.upkeep:dns_records"
+host = "<YOUR_DOMAIN>"
+expected = ["<YOUR_SERVER_ADDRESS>"]
+
+[[job]]
+id = "certificate"
+every_hours = 24
+consent = "auto"
+target = "tumbss.upkeep:certificate"
+host = "<YOUR_DOMAIN>"
+min_days = 14
+timeout_s = 15
+
+[[job]]
+id = "failed_services"
+every_hours = 24
+consent = "auto"
+target = "tumbss.upkeep:failed_services"
+
+[[job]]
+id = "package_audit"
+every_hours = 168
+consent = "auto"
+target = "tumbss.jobs:run_command"
+command = ["<YOUR_PACKAGE_AUDIT_COMMAND>"]
+
+[[job]]
+id = "unpushed_repos"
+every_hours = 24
+consent = "auto"
+target = "tumbss.upkeep:unpushed_repos"
+folder = "."
+
+[[job]]
+id = "unused_files"
+every_hours = 720
+consent = "auto"
+target = "tumbss.upkeep:unused_files"
+suffixes = [".py", ".sh"]
+days = 90
+skip = ["node_modules", ".venv", "__pycache__", ".pytest_cache"]
+max_file_bytes = 1000000
+
+[[job]]
+id = "notes_index"
+every_hours = 24
+consent = "auto"
+target = "tumbss.upkeep:notes_index"
+index = "INDEX.md"
+
+[[job]]
+id = "stale_notes"
+every_hours = 168
+consent = "auto"
+target = "tumbss.upkeep:stale_notes"
+days = 180
+
+[[job]]
+id = "check_errors"
+every_hours = 24
+consent = "auto"
+target = "tumbss.upkeep:check_errors"
+min_errors = 3
+
+[[job]]
+id = "hook_cost"
+every_hours = 24
+consent = "auto"
+target = "tumbss.upkeep:hook_cost"
+max_ms = 500
+
+[[job]]
+id = "log_size"
+every_hours = 168
+consent = "auto"
+target = "tumbss.upkeep:log_size"
+max_mb = 200
+
+[[job]]
+id = "monthly_review"
+every_hours = 720
+consent = "ask"
+target = "tumbss.jobs:run_command"
+command = ["<YOUR_REVIEW_COMMAND>"]
+ask = "The monthly review is due. Run it?"

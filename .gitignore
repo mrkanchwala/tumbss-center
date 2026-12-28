@@ -1,0 +1,8 @@
+.tumbss/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.venv/
+.env
+config.local.toml
+private-terms.txt
