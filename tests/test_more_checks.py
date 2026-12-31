@@ -79,6 +79,58 @@ def test_a_key_in_the_changes_blocks_the_commit_and_is_not_shown(ctx):
     assert code == 2 and FAKE_KEY not in text
 
 
+def start_repo(ctx):
+    git(ctx, "init", "-q")
+    (ctx.root / ".gitignore").write_text(".env\n")
+    git(ctx, "add", ".gitignore")
+    git(ctx, "commit", "-qm", "first")
+
+
+@pytest.mark.parametrize("name, command", [
+    ("new.txt", "git add new.txt && git commit -m 'second'"),
+    ("new.txt", "git add -A; git commit -m 'second'"),
+    ("a folder/new file.txt", "git add . && git commit -m 'second'"),
+    (".env", "git add -f .env && git commit -m 'second'"),
+])
+def test_a_key_in_a_new_file_added_and_committed_at_once_is_blocked(ctx, name, command):
+    start_repo(ctx)
+    path = ctx.root / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(f"key {FAKE_KEY}\n")
+    code, text = bash(ctx, command)
+    assert code == 2 and path.name in text and FAKE_KEY not in text
+
+
+def test_a_key_outside_the_current_folder_is_blocked(ctx):
+    start_repo(ctx)
+    (ctx.root / "new.txt").write_text(f"key {FAKE_KEY}\n")
+    (ctx.root / "sub").mkdir()
+    code, _ = send(ctx, "PreToolUse", "Bash", cwd=str(ctx.root / "sub"),
+                   tool_input={"command": "git add -A && git commit -m 'second'"})
+    assert code == 2
+
+
+@pytest.mark.parametrize("command", [
+    "git commit -m 'second'",
+    "git add new.txt && git commit -m 'second'",
+])
+def test_a_key_in_the_first_commit_is_blocked(ctx, command):
+    git(ctx, "init", "-q")
+    (ctx.root / "new.txt").write_text(f"key {FAKE_KEY}\n")
+    if "add" not in command:
+        git(ctx, "add", "new.txt")
+    assert bash(ctx, command)[0] == 2
+
+
+def test_new_files_that_are_clean_or_not_added_do_not_block(ctx):
+    start_repo(ctx)
+    (ctx.root / "new.txt").write_text("hello\n")
+    (ctx.root / ".env").write_text(f"key {FAKE_KEY}\n")  # ignored by git, so never added
+    assert bash(ctx, "git add . && git commit -m 'second'")[0] == 0
+    (ctx.root / "scratch.txt").write_text(f"key {FAKE_KEY}\n")
+    assert bash(ctx, "git commit -am 'second'")[0] == 0  # -a leaves new files out
+
+
 def test_retired_names(ctx):
     def write():
         return send(ctx, "PreToolUse", "Write", tool_input={"file_path": "a", "content": "Oldname app"})

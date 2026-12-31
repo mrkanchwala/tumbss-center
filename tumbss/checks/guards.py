@@ -84,16 +84,44 @@ def commit_message(event: Event, ctx: Context) -> Result:
     return OK
 
 
+def _git(where: str, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *args], capture_output=True, text=True, errors="replace",
+                          timeout=20, check=False, cwd=where)
+
+
+def _files_being_added(command: str, where: str) -> list[Path]:
+    """New files a 'git add' in this same command can pick up. A git diff never lists them."""
+    if not re.search(r"\bgit\b[^;&|]*\s(add|stage)\b", command):
+        return []
+    names = _git(where, "ls-files", "-z", "--others", "--exclude-standard", "--", ":/").stdout
+    if re.search(r"\s(--force|-[a-zA-Z]*f[a-zA-Z]*)\b", command):  # can add ignored files too
+        words = [w for w in re.split(r"[\s;&|'\"]+", command) if w and w[0] not in "-:"]
+        names += _git(where, "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
+                      "--", *words).stdout
+    paths = [Path(where) / name for name in names.split("\0") if name]
+    return [path for path in paths if path.is_file() and not path.is_symlink()]
+
+
 def commit_secrets(event: Event, ctx: Context) -> Result:
     """Looks for keys in what is about to be committed. The key itself is never shown."""
-    if not _is_commit(_command(event)):
+    command = _command(event)
+    if not _is_commit(command):
         return OK
-    diff = subprocess.run(["git", "diff", "HEAD", "--no-ext-diff"], capture_output=True, text=True,
-                          errors="replace", timeout=20, check=False,
-                          cwd=str(event.raw.get("cwd") or ctx.root)).stdout
-    added = "\n".join(x[1:] for x in diff.splitlines() if x.startswith("+"))
-    if any(re.search(p, added) for p in ctx.config["redact"]["patterns"]):
+    where, patterns = str(event.raw.get("cwd") or ctx.root), ctx.config["redact"]["patterns"]
+    diff = _git(where, "diff", "HEAD", "--no-ext-diff")
+    changes = diff.stdout
+    if diff.returncode:  # no first commit yet, so there is no HEAD to compare with
+        changes = "\n".join(_git(where, "diff", *kind, "--no-ext-diff").stdout
+                            for kind in (["--cached"], []))
+    added = "\n".join(x[1:] for x in changes.splitlines() if x.startswith("+"))
+    if any(re.search(p, added) for p in patterns):
         return Result("block", "Blocked: the changes look like they contain a key or token.")
+    for path in _files_being_added(command, where):
+        with path.open(encoding="utf-8", errors="replace") as file:
+            text = file.read(5_000_000)  # enough for any text file; keeps huge files quick
+        if any(re.search(p, text) for p in patterns):
+            return Result("block", f"Blocked: the new file {path.name} looks like it contains a key "
+                                   "or token. Remove the key, or list the file in .gitignore.")
     return OK
 
 
